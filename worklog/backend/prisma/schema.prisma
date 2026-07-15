@@ -1,0 +1,139 @@
+// WorkLog - Prisma schema
+// Digital replacement for the BRCM CBA paper "Student Diary (Log) Weekly Recording"
+// and "Weekly Attendance Log" forms.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  STUDENT
+  FACULTY
+}
+
+enum LogStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+}
+
+enum SignatureRole {
+  SUPERVISOR // Signs the Weekly Diary (industry supervisor / reporting manager)
+  STUDENT    // Signs the Weekly Attendance Log
+  MENTOR     // Industry mentor sign-off on the Weekly Attendance Log
+}
+
+enum SignatureType {
+  DRAWN
+  UPLOADED
+}
+
+enum Day {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+// A login account. Either a Student or a Faculty member.
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  role         Role
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  student Student?
+
+  @@map("users")
+}
+
+// Student profile + internship metadata shown on the dashboard.
+model Student {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @unique
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name             String
+  company          String?
+  internshipStart  DateTime?
+  internshipEnd    DateTime?
+  totalWeeks       Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  weeklyLogs WeeklyLog[]
+
+  @@map("students")
+}
+
+// One record per week = one "Student Diary" page + its linked "Attendance Log" page.
+model WeeklyLog {
+  id                  Int       @id @default(autoincrement())
+  studentId           Int
+  student             Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  weekNumber          Int
+  dateFrom            DateTime
+  dateTo              DateTime
+  tasksAssigned       String    @db.Text
+  activitiesPerformed String    @db.Text
+  keyLearnings        String?   @db.Text
+  additionalRemarks   String?   @db.Text
+  status              LogStatus @default(DRAFT)
+  approvedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  attendance Attendance[]
+  signatures Signature[]
+
+  // A student can only have one log per week number.
+  @@unique([studentId, weekNumber])
+  @@map("weekly_logs")
+}
+
+// Monday-Saturday row of the Weekly Attendance Log.
+model Attendance {
+  id              Int       @id @default(autoincrement())
+  weeklyLogId     Int
+  weeklyLog       WeeklyLog @relation(fields: [weeklyLogId], references: [id], onDelete: Cascade)
+  day             Day
+  date            DateTime?
+  inTime          String? // stored as "HH:MM" 24h
+  outTime         String? // stored as "HH:MM" 24h
+  totalHours      Float     @default(0) // auto-calculated from inTime/outTime
+  taskDescription String?   @db.Text
+
+  // Only one row per day, per weekly log.
+  @@unique([weeklyLogId, day])
+  @@map("attendance")
+}
+
+// Drawn or uploaded signatures. One row per signatory role per weekly log.
+model Signature {
+  id          Int           @id @default(autoincrement())
+  weeklyLogId Int
+  weeklyLog   WeeklyLog     @relation(fields: [weeklyLogId], references: [id], onDelete: Cascade)
+  role        SignatureRole
+  type        SignatureType
+  imageData   String        @db.Text // base64 data URL (image/png)
+  signedAt    DateTime      @default(now())
+
+  @@unique([weeklyLogId, role])
+  @@map("signatures")
+}
